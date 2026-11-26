@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital Twin Assistant</title>
+<style>
+  :root { --bg:#f4f6fa; --card:#ffffff; --ink:#1d2433; --muted:#6b7385; --line:#dde2ec; --brand:#1f3864; --me:#dbe7ff; --ok:#2e7d32; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161f; --card:#1b212d; --ink:#e8ecf4; --muted:#9aa3b5; --line:#2c3445; --brand:#7fa6ff; --me:#27395f; --ok:#66bb6a; --bad:#ef5350; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:Arial, Helvetica, sans-serif; display:flex; justify-content:center; padding:24px 12px; }
+  .app { width:100%; max-width:720px; background:var(--card); border:1px solid var(--line); border-radius:14px; display:flex; flex-direction:column; height:min(86vh,760px); overflow:hidden; }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h1 { font-size:18px; margin:0; color:var(--brand); }
+  header p { margin:2px 0 0; font-size:12px; color:var(--muted); }
+  .status { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; white-space:nowrap; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  #log { flex:1; overflow-y:auto; padding:18px 20px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:12px; font-size:14px; line-height:1.5; white-space:pre-wrap; }
+  .me { align-self:flex-end; background:var(--me); }
+  .bot { align-self:flex-start; background:var(--bg); border:1px solid var(--line); }
+  .meta { display:block; margin-top:6px; font-size:11px; color:var(--muted); }
+  .chips { padding:0 20px 8px; display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { font:inherit; font-size:12px; padding:6px 12px; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; cursor:pointer; }
+  .chip:hover { border-color:var(--brand); }
+  form { display:flex; gap:8px; padding:12px 20px 16px; border-top:1px solid var(--line); }
+  input { flex:1; font:inherit; font-size:14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); }
+  button.send { font:inherit; font-size:14px; padding:10px 18px; border:0; border-radius:8px; background:var(--brand); color:#fff; cursor:pointer; }
+  @media (prefers-color-scheme: dark) { button.send { color:#12161f; } }
+  button:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>Digital Twin Assistant</h1>
+      <p>Answers come from the live plant data in MySQL</p>
+    </div>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Checking API…</span></div>
+  </header>
+  <div id="log">
+    <div class="msg bot">Hello. Ask me about the plant’s output, efficiency or inverters that need attention.</div>
+  </div>
+  <div class="chips" id="chips"></div>
+  <form id="form" autocomplete="off">
+    <input id="q" type="text" placeholder="Ask a question…" aria-label="Your question">
+    <button class="send" id="send" type="submit">Send</button>
+  </form>
+</div>
+<script>
+  // Change this if your API runs on a different address or port.
+  const API = "http://localhost:8000";
+  const log = document.getElementById("log");
+  const input = document.getElementById("q");
+  const sendBtn = document.getElementById("send");
+  const SUGGESTIONS = ["Which inverters need attention?", "What is the plant output?", "How is the plant efficiency?"];
+
+  function add(text, who, meta) {
+    const d = document.createElement("div");
+    d.className = "msg " + who;
+    d.textContent = text;
+    if (meta) { const m = document.createElement("span"); m.className = "meta"; m.textContent = meta; d.appendChild(m); }
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+
+  async function ask(question) {
+    add(question, "me");
+    const wait = add("Thinking…", "bot");
+    sendBtn.disabled = true;
+    try {
+      const res = await fetch(API + "/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question })
+      });
+      if (!res.ok) throw new Error("The API replied with status " + res.status);
+      const data = await res.json();
+      wait.remove();
+      add(data.answer, "bot", "Mode: " + data.mode);
+    } catch (err) {
+      wait.remove();
+      add("I can’t reach the API at " + API + ". Check that uvicorn is running and that you restarted it after updating api.py.\n(" + err.message + ")", "bot");
+    } finally {
+      sendBtn.disabled = false;
+      input.focus();
+    }
+  }
+
+  async function checkHealth() {
+    const dot = document.getElementById("dot"), txt = document.getElementById("statusText");
+    try {
+      const r = await fetch(API + "/health");
+      if (!r.ok) throw new Error();
+      dot.className = "dot ok"; txt.textContent = "API connected";
+    } catch (e) {
+      dot.className = "dot bad"; txt.textContent = "API not reachable";
+    }
+  }
+
+  document.getElementById("form").addEventListener("submit", e => {
+    e.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    ask(q);
+  });
+
+  const chips = document.getElementById("chips");
+  SUGGESTIONS.forEach(s => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = s;
+    b.addEventListener("click", () => ask(s));
+    chips.appendChild(b);
+  });
+
+  checkHealth();
+  setInterval(checkHealth, 15000);
+</script>
+</body>
+</html>

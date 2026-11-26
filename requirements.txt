@@ -1,0 +1,6 @@
+pandas
+mysql-connector-python
+fastapi
+uvicorn[standard]
+python-dotenv
+anthropic
